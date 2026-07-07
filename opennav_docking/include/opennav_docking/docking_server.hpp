@@ -80,7 +80,7 @@ public:
    * @param dock Dock instance, gets queried for refined pose.
    * @param dock_pose Initial dock pose, will be refined by perception.
    */
-  void doInitialPerception(Dock * dock, geometry_msgs::msg::PoseStamped & dock_pose);
+  bool doInitialPerception(Dock * dock, geometry_msgs::msg::PoseStamped & dock_pose);
 
   /**
    * @brief Use control law and dock perception to approach the charge dock.
@@ -95,7 +95,7 @@ public:
    * @brief Perform a pure rotation to dock orientation.
    * @param dock_pose The target pose that will be used to rotate.
    */
-  void rotateToDock(const geometry_msgs::msg::PoseStamped & dock_pose);
+  bool rotateToDock(const geometry_msgs::msg::PoseStamped & dock_pose);
 
   /**
    * @brief Wait for charging to begin.

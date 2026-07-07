@@ -61,6 +61,7 @@ DockingServer::on_configure(const rclcpp_lifecycle::State & /*state*/)
   get_parameter("undock_angular_tolerance", undock_angular_tolerance_);
   get_parameter("max_retries", max_retries_);
   get_parameter("base_frame", base_frame_);
+  RCLCPP_INFO(get_logger(), "DockingServer: base_frame_ is set to: '%s'", base_frame_.c_str());
   get_parameter("fixed_frame", fixed_frame_);
   get_parameter("dock_backwards", dock_backwards_);
   get_parameter("dock_prestaging_tolerance", dock_prestaging_tolerance_);
@@ -264,8 +265,13 @@ void DockingServer::dockRobot()
     {
       RCLCPP_INFO(get_logger(), "Robot already within pre-staging pose tolerance for dock");
     } else {
+      auto is_cancelled_callback = [this]() {
+          return checkAndWarnIfCancelled(docking_action_server_, "dock_robot") ||
+                 checkAndWarnIfPreempted(docking_action_server_, "dock_robot");
+        };
       navigator_->goToPose(
-        initial_staging_pose, rclcpp::Duration::from_seconds(goal->max_staging_time));
+        initial_staging_pose, rclcpp::Duration::from_seconds(goal->max_staging_time),
+        is_cancelled_callback);
       RCLCPP_INFO(get_logger(), "Successful navigation to staging pose");
     }
 
@@ -274,7 +280,12 @@ void DockingServer::dockRobot()
     tf2_buffer_->transform(dock_pose, dock_pose, fixed_frame_);
 
     // Get initial detection of dock before proceeding to move
-    doInitialPerception(dock, dock_pose);
+    if (!doInitialPerception(dock, dock_pose)) {
+      stashDockData(goal->use_dock_id, dock, false);
+      publishZeroVelocity();
+      docking_action_server_->terminate_all(result);
+      return;
+    }
     RCLCPP_INFO(get_logger(), "Successful initial dock detection");
 
     // If we performed a rotation before docking backward, we must rotate the staging pose
@@ -291,7 +302,12 @@ void DockingServer::dockRobot()
       try {
         // Perform a 180º to face away from the dock if needed
         if (rotate_to_dock_) {
-          rotateToDock(dock_pose);
+          if (!rotateToDock(dock_pose)) {
+            stashDockData(goal->use_dock_id, dock, false);
+            publishZeroVelocity();
+            docking_action_server_->terminate_all(result);
+            return;
+          }
         }
         // Approach the dock using control law
         if (approachDock(dock, dock_pose)) {
@@ -389,7 +405,7 @@ Dock * DockingServer::generateGoalDock(std::shared_ptr<const DockRobot::Goal> go
   return dock;
 }
 
-void DockingServer::doInitialPerception(Dock * dock, geometry_msgs::msg::PoseStamped & dock_pose)
+bool DockingServer::doInitialPerception(Dock * dock, geometry_msgs::msg::PoseStamped & dock_pose)
 {
   publishDockingFeedback(DockRobot::Feedback::INITIAL_PERCEPTION);
   rclcpp::Rate loop_rate(controller_frequency_);
@@ -403,14 +419,15 @@ void DockingServer::doInitialPerception(Dock * dock, geometry_msgs::msg::PoseSta
     if (checkAndWarnIfCancelled(docking_action_server_, "dock_robot") ||
       checkAndWarnIfPreempted(docking_action_server_, "dock_robot"))
     {
-      return;
+      return false;
     }
 
     loop_rate.sleep();
   }
+  return true;
 }
 
-void DockingServer::rotateToDock(const geometry_msgs::msg::PoseStamped & dock_pose)
+bool DockingServer::rotateToDock(const geometry_msgs::msg::PoseStamped & dock_pose)
 {
   const double dt = 1.0 / controller_frequency_;
   auto target_pose = dock_pose;
@@ -422,6 +439,12 @@ void DockingServer::rotateToDock(const geometry_msgs::msg::PoseStamped & dock_po
   auto timeout = rclcpp::Duration::from_seconds(rotate_to_dock_timeout_);
 
   while (rclcpp::ok()) {
+    if (checkAndWarnIfCancelled(docking_action_server_, "dock_robot") ||
+      checkAndWarnIfPreempted(docking_action_server_, "dock_robot"))
+    {
+      return false;
+    }
+
     auto robot_pose = getRobotPoseInFrame(dock_pose.header.frame_id);
     auto angular_distance_to_heading = angles::shortest_angular_distance(
       tf2::getYaw(robot_pose.pose.orientation), tf2::getYaw(target_pose.pose.orientation));
@@ -443,6 +466,7 @@ void DockingServer::rotateToDock(const geometry_msgs::msg::PoseStamped & dock_po
 
     loop_rate.sleep();
   }
+  return true;
 }
 
 bool DockingServer::approachDock(Dock * dock, geometry_msgs::msg::PoseStamped & dock_pose)

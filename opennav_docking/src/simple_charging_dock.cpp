@@ -97,6 +97,7 @@ void SimpleChargingDock::configure(
   node_->get_parameter(name + ".staging_x_offset", staging_x_offset_);
   node_->get_parameter(name + ".staging_yaw_offset", staging_yaw_offset_);
   node_->get_parameter("base_frame", base_frame_id_);  // Get server base frame ID
+  RCLCPP_INFO(node_->get_logger(), "SimpleChargingDock: base_frame_id_ is set to: '%s'", base_frame_id_.c_str());
 
   // Setup filter
   double filter_coef;
